@@ -1,0 +1,14 @@
+/target/
+/verify/
+/kernel/.*.cmd
+/kernel/*.o
+/kernel/*.ko
+/kernel/*.mod*
+/kernel/Module.symvers
+/kernel/modules.order
+/kernel/signed/
+/kernel/.tmp_versions/
+*.priv
+*.der
+*.pem
+.DS_Store

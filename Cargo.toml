@@ -1,0 +1,25 @@
+[package]
+name = "linux-thunderbolt-rdma"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "GPL-2.0-only"
+description = "Linux Thunderbolt UC driver and Rust reference adapter for jaccl-rs"
+repository = "https://github.com/cylewitruk/linux-thunderbolt-rdma"
+readme = "README.md"
+publish = false
+
+[dependencies]
+jaccl-rs = "=0.3.0"
+librdma-rs = "=0.1.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(uc_loop)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

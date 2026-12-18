@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0
+rustflags-y += --check-cfg=cfg\(uc_loop,MODULE\)
+ifeq ($(UC_LOOP),1)
+obj-m := tb_uc_loop.o
+tb_uc_loop-y := transport.o bridge.o dma.o
+ccflags-y += -DUC_LOOP
+rustflags-y += --cfg uc_loop
+else
+obj-m := tb_uc.o
+tb_uc-y := transport.o bridge.o dma.o
+endif
