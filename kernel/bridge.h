@@ -69,7 +69,7 @@ void uc_ring_stop(struct tb_ring *ring);
 int uc_hop(struct tb_ring *ring);
 struct uc_slots *uc_pool(struct tb_ring *ring, size_t count, bool mapped);
 void uc_release(struct tb_ring *ring, struct uc_slots *pool, size_t count);
-void uc_space_rx_pair(void);
+void uc_space_rx_pair(bool refill);
 int uc_enqueue(struct tb_ring *ring, struct uc_slots *pool, size_t index,
 	       struct uc_header header, const struct uc_span *span, size_t segment);
 int uc_completed(struct uc_slots *pool, size_t index, struct uc_header *header);
