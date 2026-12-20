@@ -67,9 +67,9 @@ Source digests use the sorted manifest method below.
 
 On a direct 40 Gb/s link between an Intel Core i7-1260P running Ubuntu
 7.0.0-48-generic and an Apple M4 Max, an isolated two-frame receive
-sometimes stalled for about 1 ms. The driver now requests a 200 ns gap
-between RX submissions only when posting exactly two frames to an empty
-software queue. A pilot at 80 ns still stalled. Both 160 and 240 ns
+sometimes stalled for about 1 ms. The driver requests a 200 ns gap when
+posting exactly two frames to an empty software queue.
+A pilot at 80 ns still stalled. Both 160 and 240 ns
 avoided the long waits in that sweep. This is an empirical workaround.
 A separate diagnostic build had no waits over 500 µs at 100, 140
 or 200 ns in 9,216 calls per setting. The requested CPU delay does not
@@ -80,7 +80,7 @@ An empty queue means the application has consumed all previous receives.
 Completed slots still awaiting consumption count as posted. Routing splits
 12 KiB into 8 KiB and 4 KiB. Diagnostic counters confirmed one spaced
 pair per call across 3,168 routed 12 KiB operations and no three-frame
-posts. A 12 KiB channel slot is one three-frame post and skips the delay.
+posts. A 12 KiB channel slot uses three frames and skips both gaps.
 
 Each cell gives pooled median / p95 / p99 in microseconds on the timing
 rank. RTT includes an equal-sized reply. Collective sizes are per rank.
@@ -133,6 +133,49 @@ done
 | Original kernel | `2081b5cf175354783a2ffdd1d251cf7f3fbf89e0c28b5a422d869e13d9f79767` |
 | Spaced kernel | `b6c3b889396da486e4783f4f0f8c2cec5b832c8cfd0a3363921156e24b248fa0` |
 | jaccl-rs library | `66947bfe5b0044ad105b079436452c5f91dd7d03dbf3ee1ae6fdb103051c2687` |
+
+### Mapped refills
+
+A mapped receive larger than 32 KiB appended to a nonempty queue requests
+a single 400 ns gap before its final descriptor. This keeps small posts
+and copied receives outside the refill workaround. The gap targets
+replenishment during an active transfer. The measurements do not establish
+a benefit for large posts to an empty queue or identify the physical cause.
+
+Both hosts ran two-rank streaming all-gather on the 40 Gb/s link above
+with jaccl-rs `4a0d5e4c`, mapped Linux buffers, `SizeClasses::Enabled`
+and `StreamWindow::Extended`. Linux ran without CPU pinning. A used the
+isolated-pair rule only. B added the refill gap. The module was reloaded
+for each run in order ABBA BAAB, with 16 warmups and 512 calls per size.
+Each sample uses the longer rank duration. Cells give p50 / nearest-rank
+p99 in µs, taking the median of each statistic across the four runs.
+
+| Bytes per rank | A (µs) | B (µs) |
+| ---- | ----: | ----: |
+| 2,097,120 | 944.0 / 986.8 | 945.5 / 983.8 |
+| 2,097,121 | 769.8 / 1,429.8 | 772.5 / 797.4 |
+| 2,097,152 | 769.5 / 1,453.1 | 772.6 / 801.4 |
+| 2,359,224 | 865.2 / 1,162.3 | 868.1 / 908.1 |
+| 4,194,304 | 1,501.3 / 1,862.8 | 1,508.8 / 1,559.8 |
+| 8,388,608 | 2,993.7 / 3,604.7 | 2,992.6 / 3,063.0 |
+
+At 2 MiB the median increased by 3.2 µs. A call can refill multiple
+times. Of 2,048 calls, 36 on A and none on B exceeded their run median by
+more than 500 µs. The gap does not bound worst-case latency.
+
+A separate ABBA check used the same builds with `slot_latency`, eight
+queued slots and the Apple requester. Request and reply payloads were
+64 bytes smaller than the slot. Each run checked 2,048 replies after
+64 warmups. Taking the median of the two run medians per build, RTTs on
+A / B were 28.19 / 27.46 µs at 36 KiB, 43.96 / 44.08 µs at 64 KiB
+and 80.71 / 80.50 µs at 128 KiB.
+
+The manifest command above gives these kernel source digests.
+
+| Build | SHA-256 |
+| ---- | ---- |
+| A | `bfec6cbe9116753c1dbb52f9d1dd4b190528d728492fe75a91ae7e3a7522dc96` |
+| B | `0680642ced6adef212cbb43b9aed88130cbdda80dfadd9779b07c822aa0fbead` |
 
 ### Shared completion queues
 

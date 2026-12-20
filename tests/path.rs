@@ -164,8 +164,9 @@ extern "C" fn uc_release(ring: Handle, _: Handle, _: usize) {
 
 /// Capture the RX depth at the point where hardware would wait.
 #[unsafe(no_mangle)]
-extern "C" fn uc_space_rx_pair() {
-    record("gap", HW.with_borrow(|hw| hw.free.len()) as i32);
+extern "C" fn uc_space_rx_pair(refill: bool) {
+    let kind = if refill { "refill" } else { "gap" };
+    record(kind, HW.with_borrow(|hw| hw.free.len()) as i32);
 }
 
 #[unsafe(no_mangle)]
@@ -271,29 +272,30 @@ fn open_with_rx(fail: &'static str, mapped: bool) -> Result<prelude::KBox<path::
     }
 }
 
-/// Only an isolated two-frame receive needs spacing after its first post.
+/// Distinguish the first mapped post from appends to a populated ring.
 #[test]
-fn spaces_only_the_first_pair_on_an_empty_ring() {
-    for frames in [1, 2, 3, 4] {
+fn spaces_the_last_pair_of_mapped_refills() {
+    for frames in [1, 2, 3, 4, 8, 9, 57, 128] {
         let mut link = open_with_rx("", true).unwrap();
-        // The fake controller records posts without dereferencing their spans.
         // SAFETY: the mock controller never dereferences mapped spans.
         let view = unsafe { path::Span::new(ptr::dangling_mut(), 0) };
         let span = Some(&view);
 
-        // The second pair always appends to a populated ring.
-        for count in [frames, 2] {
+        // Only a bulk refill needs a gap at the end of a populated ring.
+        for count in [frames, 2, frames] {
             let len = count * BYTES;
             assert_eq!(link.transfer(ptr::null_mut(), len, false, span), len as i32);
         }
 
         HW.with_borrow(|hw| {
-            assert_eq!(hw.free.len(), frames + 2);
+            assert_eq!(hw.free.len(), 2 * frames + 2);
+            let mut expected = vec!["start1".to_owned(), "start2".to_owned()];
             if frames == 2 {
-                assert_eq!(hw.events, ["start1", "start2", "gap1"]);
-            } else {
-                assert_eq!(hw.events, ["start1", "start2"]);
+                expected.push("gap1".to_owned());
+            } else if frames > 8 {
+                expected.push(format!("refill{}", hw.free.len() - 1));
             }
+            assert_eq!(hw.events, expected);
         });
     }
 }
@@ -335,7 +337,7 @@ fn spacing_resumes_after_the_last_completed_receive_is_consumed() {
 #[test]
 fn full_window_wraps_and_teardown_drains_before_free() {
     let mut link = open("").unwrap();
-    for size in [1, BYTES, BYTES + 1, 8 * BYTES, DEPTH * BYTES, 91] {
+    for size in [1, BYTES, BYTES + 1, 8 * BYTES, 9 * BYTES, DEPTH * BYTES, 91] {
         let before = HW.with_borrow(|hw| hw.rx_checks);
         let mut bytes: Vec<_> = (0..size).map(|i| (i ^ (i >> 12)) as u8).collect();
         let mut out = vec![0; size];

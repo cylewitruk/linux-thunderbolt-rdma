@@ -72,7 +72,7 @@ unsafe extern "C" {
     fn uc_hop(ring: *mut RawRing) -> i32;
     fn uc_pool(ring: *mut RawRing, count: usize, mapped: bool) -> *mut Pool;
     fn uc_release(ring: *mut RawRing, pool: *mut Pool, count: usize);
-    fn uc_space_rx_pair();
+    fn uc_space_rx_pair(refill: bool);
     fn uc_enqueue(
         ring: *mut RawRing,
         pool: *mut Pool,
@@ -370,6 +370,10 @@ impl Path {
         if count > DEPTH - self.posted {
             return Err(EAGAIN.to_errno());
         }
+
+        // Keep the extra delay out of short exchanges through 32 KiB.
+        let refill = span.is_some() && self.posted != 0 && count > 8;
+        let space_tail = refill || (count == 2 && self.posted == 0);
         for i in 0..count {
             self.rx.submit(
                 (self.head + self.posted) % DEPTH,
@@ -379,11 +383,11 @@ impl Path {
             )?;
             self.posted += 1;
 
-            // Back-to-back posts of exactly two frames to an empty RX ring
-            // can stall for ~1 ms. Leave populated and deeper queues alone.
-            if count == 2 && self.posted == 1 {
-                // SAFETY: bounded busy wait with no arguments or shared state.
-                unsafe { uc_space_rx_pair() };
+            // On mapped refills the final receive can stall for ~1 ms.
+            // Separate only the last two doorbells, as for isolated pairs.
+            if space_tail && i + 2 == count {
+                // SAFETY: bounded busy wait, no memory access.
+                unsafe { uc_space_rx_pair(refill) };
             }
         }
         Ok(())

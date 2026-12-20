@@ -176,11 +176,11 @@ struct uc_slots *uc_pool(struct tb_ring *ring, size_t count, bool mapped)
 	return pool;
 }
 
-/* Separate the first two RX doorbells after an empty ring. */
-void uc_space_rx_pair(void)
+/* Separate the last two doorbells of a mapped RX post. */
+void uc_space_rx_pair(bool refill)
 {
 #ifndef UC_LOOP
-	ndelay(200);
+	ndelay(refill ? 400 : 200);
 #endif
 }
 
