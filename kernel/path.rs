@@ -57,8 +57,8 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    fn tb_xdomain_alloc_out_hopid(xd: *mut XDomain, path: i32) -> i32;
-    fn tb_xdomain_release_out_hopid(xd: *mut XDomain, path: i32);
+    fn tb_xdomain_alloc_in_hopid(xd: *mut XDomain, path: i32) -> i32;
+    fn tb_xdomain_release_in_hopid(xd: *mut XDomain, path: i32);
     #[cfg_attr(uc_loop, link_name = "loop_tb_xdomain_enable_paths")]
     fn tb_xdomain_enable_paths(xd: *mut XDomain, out: i32, tx: i32, input: i32, rx: i32) -> i32;
     #[cfg_attr(uc_loop, link_name = "loop_tb_xdomain_disable_paths")]
@@ -191,16 +191,18 @@ fn checked(rc: i32) -> Result<(), i32> {
     if rc < 0 { Err(rc) } else { Ok(()) }
 }
 
-/// The output reservation is released even on a partial setup failure.
-struct Output {
+/// The input reservation is released even on a partial setup failure.
+struct Input {
+    /// Live until the path has been released.
     domain: *mut XDomain,
+    /// Exact transmit HopID advertised by the peer.
     id: i32,
 }
 
-impl Drop for Output {
+impl Drop for Input {
     fn drop(&mut self) {
         // SAFETY: constructed only after successful allocation.
-        unsafe { tb_xdomain_release_out_hopid(self.domain, self.id) };
+        unsafe { tb_xdomain_release_in_hopid(self.domain, self.id) };
     }
 }
 
@@ -211,8 +213,9 @@ pub(super) struct Path {
     rx: Ring,
     tx: Ring,
     /// Set only after the two directions are active.
-    output: Option<Output>,
-    input: i32,
+    input: Option<Input>,
+    /// Local transmit HopID held by the endpoint.
+    output: i32,
     failed: bool,
     head: usize,
     /// Explicit RX descriptors are posted by the application, never by read.
@@ -240,23 +243,23 @@ impl Path {
         self.tx.raw
     }
 
-    /// Reserve idle ring indices in the order of the inbound HopIDs.
+    /// Reserve idle ring indices in the order of the outbound HopIDs.
     ///
     /// # Safety
-    /// The domain and input reservation must remain live through path drop.
-    pub(super) unsafe fn reserve(xd: *mut XDomain, input: i32) -> Result<KBox<Self>, i32> {
+    /// The domain and output reservation must remain live through path drop.
+    pub(super) unsafe fn reserve(xd: *mut XDomain, output: i32) -> Result<KBox<Self>, i32> {
         // SAFETY: these rings share the live controller and drop in RX, TX order.
         let tx = unsafe { Ring::allocate(xd, -1) }?;
         // SAFETY: the transmit ring remains live through the receive ring's lifetime.
         let rx = unsafe { Ring::allocate(xd, tx.hop) }?;
-        pr_info!("reserved input={} tx={} rx={}\n", input, tx.hop, rx.hop);
+        pr_info!("reserved output={} tx={} rx={}\n", output, tx.hop, rx.hop);
         KBox::new(
             Self {
                 domain: xd,
                 rx,
                 tx,
-                output: None,
-                input,
+                input: None,
+                output,
                 failed: false,
                 head: 0,
                 mapped_rx: false,
@@ -273,16 +276,17 @@ impl Path {
         .map_err(|_| ENOMEM.to_errno())
     }
 
-    /// Activate once on the ordered domain worker. Failed paths are dropped.
+    /// The peer advertises its transmit HopID. Reserve that exact receive
+    /// path before starting either ring. The allocator can return a higher ID.
     ///
     /// # Safety
     /// The reservation must be fresh. Drop on any error, without retry.
     pub(super) unsafe fn connect(&mut self, remote: i32, mapped_rx: bool) -> Result<(), i32> {
         let xd = self.domain;
         // SAFETY: the workqueue retains the same domain for this path's lifetime.
-        let id = unsafe { tb_xdomain_alloc_out_hopid(xd, remote) };
+        let id = unsafe { tb_xdomain_alloc_in_hopid(xd, remote) };
         checked(id)?;
-        let output = Output { domain: xd, id };
+        let input = Input { domain: xd, id };
         if id != remote {
             return Err(EBUSY.to_errno());
         }
@@ -298,13 +302,13 @@ impl Path {
 
         // SAFETY: both rings are started and both path IDs belong to this domain.
         checked(unsafe {
-            tb_xdomain_enable_paths(xd, remote, self.tx.hop, self.input, self.rx.hop)
+            tb_xdomain_enable_paths(xd, self.output, self.tx.hop, remote, self.rx.hop)
         })?;
-        self.output = Some(output);
+        self.input = Some(input);
         pr_info!(
             "connected input={} output={} tx={} rx={}\n",
-            self.input,
             remote,
+            self.output,
             self.tx.hop,
             self.rx.hop
         );
@@ -407,8 +411,8 @@ impl Path {
             let header = self.rx.completed(index)?;
             let Some(bytes) = header.received(len - total) else {
                 pr_warn!(
-                    "input={} frame={}/{} remaining={} size={} sof={} eof={}\n",
-                    self.input,
+                    "local_tx={} frame={}/{} remaining={} size={} sof={} eof={}\n",
+                    self.output,
                     i + 1,
                     count,
                     len - total,
@@ -452,7 +456,7 @@ impl Path {
         write: bool,
         span: Option<&Span>,
     ) -> i32 {
-        if self.failed || !self.tx.started || self.output.is_none() {
+        if self.failed || !self.tx.started || self.input.is_none() {
             return EIO.to_errno();
         }
         let result = if user.is_null() && len == 0 {
@@ -485,11 +489,11 @@ impl Path {
 
         // Reap locally completed sends before logging outstanding work.
         let _ = self.progress();
-        let Some(output) = &self.output else { return 0 };
+        let Some(input) = &self.input else { return 0 };
         pr_info!(
             "closing input={} output={} rx_frames={} tx_frames={} rx_prefix={} tx_pending={} mapped_tx={} mapped_rx={}\n",
-            self.input,
-            output.id,
+            input.id,
+            self.output,
             self.received_frames,
             self.sent_frames,
             self.prefix,
@@ -497,18 +501,17 @@ impl Path {
             self.mapped_frames,
             self.mapped_rx
         );
-        // Match tbnet_tear_down. Quiesce both directions before the
-        // firmware handshake, retaining their IDs until it returns.
+        // Quiesce both rings but retain their IDs through the firmware handshake.
         self.rx.stop();
         self.tx.stop();
 
         // SAFETY: all resources remain live until after this handshake.
         let rc = unsafe {
             tb_xdomain_disable_paths(
-                output.domain,
-                output.id,
+                input.domain,
+                self.output,
                 self.tx.hop,
-                self.input,
+                input.id,
                 self.rx.hop,
             )
         };

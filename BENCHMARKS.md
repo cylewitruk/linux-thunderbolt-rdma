@@ -352,3 +352,24 @@ direction. After unloading the module and restoring stock IP, all
 30 pings returned. A second port-down event in the Apple controller
 log during discovery was compatible with two lanes in each direction
 on Linux. Check negotiated width and delivery directly.
+
+## Single-tunnel reconnects
+
+An Intel Ice Lake host running Linux 7.0.0-48-generic connected to
+Apple silicon over one 20 Gb/s lane. Linux kept Thunderbolt IP down
+and used the same signed module with `allow_hop8=1` for 17 mapped and
+six copied sessions. Each session opened one queue, exchanged traffic
+in both directions and closed with zero pending sends.
+
+| Test interval | Linux TX / RX HopID | Sessions passed |
+| ---- | ---- | ----: |
+| Before reboot | 8 / 8 | 8/8 |
+| After Linux boot, during Apple IP login retries | 8 / 9 | 3/3 |
+| After Apple IP login timed out | 8 / 8 | 4/4 |
+| After five minutes idle | 8 / 8 | 8/8 |
+
+The controller trace shows two retries of the second teardown command,
+one at 8 / 9 after 5.18 s and one at 8 / 8 after 5.07 s. Both completed
+and the next session opened without intervention. A separate diagnostic
+build forced Linux TX 9 / RX 8 for one successful exchange. These tests
+cover sequential connections on one controller.

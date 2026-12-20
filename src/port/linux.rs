@@ -38,7 +38,7 @@ impl Device {
         }
     }
 
-    /// Configure an output HopID exactly once.
+    /// Configure the receive HopID exactly once.
     pub fn connect(&self, remote: i32) -> io::Result<()> {
         let qpn = u32::try_from(remote).map_err(|_| ErrorKind::InvalidData)?;
         if frame::path(qpn).is_none() {
@@ -91,7 +91,7 @@ mod tests {
     const SEND: libc::c_ulong = 0x7546;
     const REMOVE: libc::c_ulong = 0x754a;
 
-    /// Allocate both inbound addresses before activating either direction.
+    /// Allocate both transmit addresses before activating either direction.
     fn pair() -> io::Result<(Device, Device)> {
         let (a, local) = Device::open(NODE)?;
         let (b, remote) = Device::open(NODE)?;
@@ -153,12 +153,12 @@ mod tests {
     #[test]
     #[ignore = "requires a fresh signed tb_uc_loop on Linux"]
     fn kernel_file_lifecycle() {
-        // Open two pairs, activate the second first, and check both paths with
-        // outstanding data before either completion queue is polled.
+        // Side A opens first then second. Side B opens in reverse. Pair by
+        // logical queue (a,b) and (c,d), then activate the second pair first.
         let (mut a, qa) = Device::open(NODE).unwrap();
-        let (mut b, qb) = Device::open(NODE).unwrap();
         let (mut c, qc) = Device::open(NODE).unwrap();
         let (mut d, qd) = Device::open(NODE).unwrap();
+        let (mut b, qb) = Device::open(NODE).unwrap();
         assert_eq!(
             a.pending().unwrap_err().raw_os_error(),
             Some(libc::ENOTCONN)
@@ -211,7 +211,7 @@ mod tests {
         pending.connect(remote).unwrap();
         pending.post(&[1; 8192]).unwrap();
         assert_eq!(pending.pending().unwrap(), 2);
-        let (collision, _) = Device::open(NODE).unwrap();
+        let (collision, reserved_qpn) = Device::open(NODE).unwrap();
         assert_eq!(
             collision.connect(remote).unwrap_err().raw_os_error(),
             Some(libc::EBUSY)
@@ -220,6 +220,11 @@ mod tests {
             collision.pending().unwrap_err().raw_os_error(),
             Some(libc::EBUSY)
         );
+        assert_eq!(collision.control(super::QPN, 0).unwrap(), reserved_qpn);
+        assert_eq!(
+            collision.stop().unwrap_err().raw_os_error(),
+            Some(libc::ENOTCONN)
+        );
         pending.control(SLEEP_WAKE, 0).unwrap();
         expect_offline(pending.pending().unwrap_err());
         expect_offline(reserved.pending().unwrap_err());
@@ -227,7 +232,7 @@ mod tests {
 
         // Race opens and closes separately. The loop controller shares one
         // namespace. Dropping half a pair during another open can recycle its
-        // input while the other half still owns the matching output.
+        // output while the other half still owns the matching input.
         let gate = Barrier::new(5);
         let (admin, _) = Device::open(NODE).unwrap();
         for _ in 0..32 {

@@ -20,8 +20,8 @@ struct Vma {
 }
 
 unsafe extern "C" {
-    fn tb_xdomain_alloc_in_hopid(xd: *mut XDomain, first: i32) -> i32;
-    fn tb_xdomain_release_in_hopid(xd: *mut XDomain, id: i32);
+    fn tb_xdomain_alloc_out_hopid(xd: *mut XDomain, first: i32) -> i32;
+    fn tb_xdomain_release_out_hopid(xd: *mut XDomain, id: i32);
     fn uc_queue(xd: *mut XDomain) -> *mut bindings::workqueue_struct;
     fn uc_pausing() -> bool;
     fn uc_map_pages(ring: *mut RawRing, vma: *mut Vma, area: *mut *mut RawArena) -> i32;
@@ -67,20 +67,21 @@ impl Online {
         self.files.reserve(1, GFP_KERNEL)?;
 
         // SAFETY: the service holds this domain until offline returns.
-        let id = unsafe { tb_xdomain_alloc_in_hopid(self.domain, first) };
+        let id = unsafe { tb_xdomain_alloc_out_hopid(self.domain, first) };
         to_result(id)?;
-        let input = Input {
+        let output = Output {
             domain: self.domain,
             id,
+            first,
         };
-        // SAFETY: io owns the path before the input and drops them in that order.
+        // SAFETY: io owns the path before the output and drops them in that order.
         let path = unsafe { Path::reserve(self.domain, id) }.map_err(|rc| {
-            pr_info!("ring reservation failed input={} rc={}\n", id, rc);
+            pr_info!("ring reservation failed output={} rc={}\n", id, rc);
             Error::from_errno(rc)
         })?;
         let state = State {
             phase: Phase::Idle(path),
-            input: Some(input),
+            output: Some(output),
             tx: None,
             rx: None,
         };
@@ -98,21 +99,23 @@ impl Online {
     }
 }
 
-/// One advertised inbound HopID. A failed handshake retains its reservation.
-struct Input {
+/// One advertised outbound HopID. A failed handshake retains its reservation.
+struct Output {
     /// Borrowed until retirement, including the firmware handshake.
     domain: *mut XDomain,
     /// Locally allocated path number.
     id: i32,
+    /// Apply the same IP reservation to both directions (-1 means any).
+    first: i32,
 }
 
 // SAFETY: unique reservation, released once while the domain is live.
-unsafe impl Send for Input {}
+unsafe impl Send for Output {}
 
-impl Drop for Input {
+impl Drop for Output {
     fn drop(&mut self) {
         // SAFETY: only constructed for a successful allocation.
-        unsafe { tb_xdomain_release_in_hopid(self.domain, self.id) };
+        unsafe { tb_xdomain_release_out_hopid(self.domain, self.id) };
     }
 }
 
@@ -185,10 +188,10 @@ impl Phase {
 
 /// All mutable endpoint data, including the choice of mapped RX.
 struct State {
-    /// Declared before input so allocation failures unwind in order.
+    /// Declared before output so allocation failures unwind in order.
     phase: Phase,
     /// Taken by the retiring owner and released after the last ring.
-    input: Option<Input>,
+    output: Option<Output>,
     /// Optional transmit storage.
     tx: Option<Arena>,
     /// Optional explicit receive storage.
@@ -200,7 +203,7 @@ impl State {
     fn id(&self) -> Result<i32> {
         match self.phase {
             Phase::Closing(_) | Phase::Retiring | Phase::Retired(_) => Err(ENODEV),
-            _ => self.input.as_ref().map(|input| input.id).ok_or(ENODEV),
+            _ => self.output.as_ref().map(|output| output.id).ok_or(ENODEV),
         }
     }
 
@@ -258,7 +261,7 @@ struct Endpoint {
     /// Serializes state transitions and nonblocking transfers.
     #[pin]
     io: Mutex<State>,
-    /// Waiters observe completion after the input ID has been released.
+    /// Waiters observe completion after the output ID has been released.
     #[pin]
     done: CondVar,
     /// Ordered alongside XDomain unplug.
@@ -287,7 +290,7 @@ impl Endpoint {
             return rc;
         }
         let previous = mem::replace(&mut state.phase, Phase::Retiring);
-        let input = state.input.take();
+        let output = state.output.take();
         drop(state);
 
         // Quiesce descriptors and finish the firmware exchange outside both locks.
@@ -298,7 +301,7 @@ impl Endpoint {
                 0
             }
         };
-        drop(input);
+        drop(output);
 
         let mut state = self.io.lock();
         for area in [state.tx.as_ref(), state.rx.as_ref()].into_iter().flatten() {
@@ -312,11 +315,10 @@ impl Endpoint {
         rc
     }
 
-    /// Activate a fresh reservation. A real pair must agree on its wire path.
-    fn activate(mut path: KBox<Path>, remote: u32, local: i32, mapped: bool) -> Result<KBox<Path>> {
+    /// Activate a fresh reservation. The peer advertises its transmit HopID.
+    fn activate(mut path: KBox<Path>, remote: u32, first: i32, mapped: bool) -> Result<KBox<Path>> {
         let id = frame::path(remote).ok_or(EINVAL)?;
-        if !cfg!(uc_loop) && id != local {
-            pr_warn!("mismatched paths local={} remote={}\n", local, id);
+        if id < first {
             return Err(EINVAL);
         }
         // SAFETY: only Queued can enter here. On failure path drops immediately.
@@ -340,20 +342,20 @@ impl WorkItem for Endpoint {
         if !matches!(state.phase, Phase::Queued(..)) {
             return;
         }
-        let Some(input) = &state.input else { return };
-        let local = input.id;
+        let Some(output) = &state.output else { return };
+        let (local, first) = (output.id, output.first);
         let mapped = state.rx.is_some();
         let Phase::Queued(path, remote) = mem::replace(&mut state.phase, Phase::Connecting) else {
             return;
         };
         drop(state);
 
-        let result = Self::activate(path, remote, local, mapped);
+        let result = Self::activate(path, remote, first, mapped);
         this.io.lock().phase = match result {
             Ok(path) => Phase::Active(path),
             Err(err) => {
                 pr_info!(
-                    "setup failed input={} remote={:#x} rc={}\n",
+                    "setup failed output={} remote={:#x} rc={}\n",
                     local,
                     remote,
                     err.to_errno()

@@ -11,15 +11,16 @@ missing physical edges is implicit.
 
 - The Linux service publishes the AD property and matches AD, FA57 v1.0.
   Each matched service has its own root-only misc device. Each open reserves
-  the first available inbound path starting at 9. This leaves 8 for IP even
+  the first available transmit path starting at 9. This leaves 8 for IP even
   during login. The experimental module option `allow_hop8=1` starts at 8
   instead. The QPN is the path shifted left 8 bits.
-  The peer's QPN selects the output path. Never silently substitute a different path.
-  On hardware require matching HopIDs after observing crossed assignments.
+  Each QPN advertises its sender’s transmit HopID. Reserve the peer’s
+  advertised ID for receive. The two directions can use different IDs.
+  Reject a collision even when the allocator offers a higher ID.
   Require QPN bits 0–3 to be zero. Ignore bits 4–7, which have varied
   across Apple ports (observed low bytes `0x10` and `0x20`).
   The software controller cross-wires two ends within one shared ID namespace.
-  Reserve both idle NHI rings under the same peer lock as the inbound
+  Reserve both idle NHI rings under the same peer lock as the transmit
   path, before concurrent handshakes. Use the controller's allocator.
   Each unconnected file holds two rings and their interrupt resources.
   Allocate payload pools and start the rings only on validated connect.

@@ -8,7 +8,7 @@ pub const DEPTH: usize = 1023;
 /// The first XDomain data path, also available to UC when IP is down.
 pub const FIRST_PATH: i32 = 8;
 
-/// Decode the inbound path without binding it to a particular peer port.
+/// Decode the sender’s transmit path without binding it to a particular peer port.
 /// Apple ports have produced low bytes 0x10 and 0x20. Linux emits zero.
 pub fn path(qpn: u32) -> Option<i32> {
     let hop = (qpn >> 8) as i32;

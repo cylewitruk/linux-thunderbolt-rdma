@@ -39,6 +39,16 @@ int main(void)
 				 MAP_SHARED, b, sysconf(_SC_PAGESIZE));
 	assert(tx != MAP_FAILED && rx != MAP_FAILED);
 
+	/* The default reservation leaves path 8 free on receive as well. */
+	assert((qa >> 8) == 8 || (qa >> 8) == 9);
+	if ((qa >> 8) == 9) {
+		int other = open("/dev/tbuc-loop", O_RDWR);
+
+		assert(other >= 0);
+		assert(ioctl(other, UC_CONNECT, 0x820UL) == -1 && errno == EINVAL);
+		assert(close(other) == 0);
+	}
+
 	/* Exercise the observed Apple suffixes through the kernel path. */
 	assert(ioctl(a, UC_CONNECT, (unsigned long)qb | 0x20UL) == 0);
 	assert(ioctl(b, UC_CONNECT, (unsigned long)qa | 0x10UL) == 0);
