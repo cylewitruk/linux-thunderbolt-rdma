@@ -148,14 +148,17 @@ fn registered_ranges_are_disjoint_and_hold_their_owner() {
 #[test]
 fn frame_contract_matches_short_final_and_full_descriptor_encoding() {
     use frame::{BYTES, DEPTH, Header};
-    assert_eq!(frame::path(0x800), Some(8));
-    assert_eq!(frame::path(0x810), Some(8));
-    assert_eq!(frame::path(0x900), Some(9));
-    assert_eq!(frame::path(0x910), Some(9));
-    assert_eq!(frame::path(0xa10), Some(10));
-    for bad in [0, 0x700, 0x710, 0x801, 0x901, 0x911] {
+    // The peer port can vary independently of the reserved path.
+    for hop in [8, 9, 10] {
+        for suffix in 0..=0xff {
+            let expected = (suffix % 16 == 0).then_some(hop as i32);
+            assert_eq!(frame::path((hop << 8) | suffix), expected);
+        }
+    }
+    for bad in [0, 0x700, 0x710, 0x720, 0x7f0] {
         assert_eq!(frame::path(bad), None);
     }
+
     for bad in [0, DEPTH * BYTES + 1, usize::MAX] {
         assert_eq!(frame::count(bad), None);
     }

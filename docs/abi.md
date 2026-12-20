@@ -13,7 +13,9 @@ handler or runtime ABI negotiation.
    one cable, reserve in the same logical order on both hosts.
 2. Exchange queue pair numbers (QPNs) over a separate control connection.
    Match the high bits (QPN shifted right by eight) on physical peers.
-   A Linux QPN has suffix zero. The observed Apple suffix is `0x10`.
+   Pass the full QPN unchanged. Linux emits a zero low byte. The driver
+   requires bits 0–3 to be zero and ignores bits 4–7, which vary across
+   Apple ports (observed low bytes include `0x10` and `0x20`).
 3. Map RX now if using explicit receive posting. Connect each endpoint
    once with its peer's QPN. Coordinate readiness before sending.
 4. Exchange messages, check completion and confirm remote receipt.

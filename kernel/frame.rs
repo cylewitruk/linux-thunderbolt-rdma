@@ -8,11 +8,11 @@ pub const DEPTH: usize = 1023;
 /// The first XDomain data path, also available to UC when IP is down.
 pub const FIRST_PATH: i32 = 8;
 
-/// The high bytes select the inbound path. Linux advertises a zero suffix.
-/// The Apple provider issued 0x810 without IP, and 0x910 or 0xa10 alongside IP.
+/// Decode the inbound path without binding it to a particular peer port.
+/// Apple ports have produced low bytes 0x10 and 0x20. Linux emits zero.
 pub fn path(qpn: u32) -> Option<i32> {
     let hop = (qpn >> 8) as i32;
-    (matches!(qpn & 0xff, 0 | 0x10) && hop >= FIRST_PATH).then_some(hop)
+    (qpn & 0x0f == 0 && hop >= FIRST_PATH).then_some(hop)
 }
 
 /// Number of descriptors for one nonempty message.
