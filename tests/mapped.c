@@ -38,8 +38,10 @@ int main(void)
 	unsigned char *rx = mmap(NULL, 4 * frame, PROT_READ | PROT_WRITE,
 				 MAP_SHARED, b, sysconf(_SC_PAGESIZE));
 	assert(tx != MAP_FAILED && rx != MAP_FAILED);
-	assert(ioctl(a, UC_CONNECT, (unsigned long)qb) == 0);
-	assert(ioctl(b, UC_CONNECT, (unsigned long)qa) == 0);
+
+	/* Exercise the observed Apple suffixes through the kernel path. */
+	assert(ioctl(a, UC_CONNECT, (unsigned long)qb | 0x20UL) == 0);
+	assert(ioctl(b, UC_CONNECT, (unsigned long)qa | 0x10UL) == 0);
 
 	/* Fail without publishing a partial descriptor or consuming RX credit. */
 	assert(ioctl(a, UC_CONNECT, (unsigned long)qb) == -1 && errno == EALREADY);
