@@ -9,10 +9,13 @@ handler or runtime ABI negotiation.
 ## One queue pair per open
 
 1. Open a peer's `/dev/tbuc-*` node with `O_RDWR`. Each open reserves
-   an inbound path and two controller rings. For multiple queues on
+   a transmit path and two controller rings. For multiple queues on
    one cable, reserve in the same logical order on both hosts.
 2. Exchange queue pair numbers (QPNs) over a separate control connection.
-   Match the high bits (QPN shifted right by eight) on physical peers.
+   Each QPN shifted right by eight identifies the sender's transmit path.
+   The driver reserves that exact path for receive. The two directions
+   may differ. Pair each QPN with its logical queue index during setup.
+   A valid QPN for the wrong queue can connect to that queue.
    Pass the full QPN unchanged. Linux emits a zero low byte. The driver
    requires bits 0–3 to be zero and ignores bits 4–7, which vary across
    Apple ports (observed low bytes include `0x10` and `0x20`).
@@ -34,6 +37,9 @@ handler or runtime ABI negotiation.
 
 Before connection or after a failed connect, `UC_STOP` returns `ENOTCONN`.
 Close the descriptor and release any mappings to free the reservation.
+If `UC_CONNECT` returns `EINVAL`, check the remote QPN in the setup log.
+A valid path 8 (for example `0x820`) requires `allow_hop8=1`. A receive
+path already held by another queue returns `EBUSY`.
 
 ## Frames and completion
 
@@ -80,10 +86,15 @@ by the smaller of this size and the ring capacity.
 ## Single-tunnel controllers
 
 The experimental module parameter `allow_hop8=1` lets every port allocate
-path 8. Both endpoints must release it from Thunderbolt IP first. Keep
-the interface administratively down for the session. Losing an IP
-address alone may leave the path reserved. Retain the per-cable addresses
+path 8 in either direction. On a dedicated link, keep the Linux IP interface
+administratively down from attachment through shutdown. On single-tunnel
+firmware an active IP tunnel blocks RDMA even if another path number is free.
+Losing an IP address alone may leave the path reserved. Retain the cable addresses
 for GIDs and use a separate network for setup and management.
+
+Allow time for firmware retries during `UC_STOP` or close. A
+[second-stage teardown retry](../BENCHMARKS.md#single-tunnel-reconnects)
+added about five seconds on one controller.
 
 Reopening failed on some controllers even after successful transfers.
 Check delivery in both directions after closing, restoring IP and idling.

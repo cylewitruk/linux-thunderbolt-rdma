@@ -20,7 +20,7 @@ fi
 sudo modprobe thunderbolt
 # Each removal test leaves the simulated controller offline.
 for test_name in kernel_file_lifecycle kernel_controller_remove; do
-    sudo insmod "$module"
+    sudo insmod "$module" "allow_hop8=${ALLOW_HOP8:-0}"
     trap 'sudo rmmod tb_uc_loop' EXIT
     test -c "$node"
     sudo chown "$(id -u)" "$node"

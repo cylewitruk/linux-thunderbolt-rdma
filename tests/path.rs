@@ -67,7 +67,7 @@ struct Slot {
 #[derive(Default)]
 struct Controller {
     rings: usize,
-    mappings: Vec<(i32, i32, i32)>,
+    mappings: Vec<(i32, i32, i32, i32)>,
     tx: Vec<Slot>,
     rx: Vec<Slot>,
     rx_checks: usize,
@@ -87,26 +87,27 @@ fn record(event: &str, id: i32) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn tb_xdomain_alloc_out_hopid(_: Handle, path: i32) -> i32 {
+extern "C" fn tb_xdomain_alloc_in_hopid(_: Handle, path: i32) -> i32 {
     path + i32::from(HW.with_borrow(|hw| hw.fail == "collision"))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn tb_xdomain_release_out_hopid(_: Handle, id: i32) {
+extern "C" fn tb_xdomain_release_in_hopid(_: Handle, id: i32) {
     record("release", id);
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn tb_xdomain_enable_paths(_: Handle, _: i32, tx: i32, input: i32, rx: i32) -> i32 {
+extern "C" fn tb_xdomain_enable_paths(_: Handle, out: i32, tx: i32, input: i32, rx: i32) -> i32 {
     HW.with_borrow_mut(|hw| {
-        hw.mappings.push((input, tx, rx));
+        hw.mappings.push((out, tx, input, rx));
         if hw.fail == "enable" { -5 } else { 0 }
     })
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn tb_xdomain_disable_paths(_: Handle, out: i32, _: i32, _: i32, _: i32) -> i32 {
-    record("disable", out);
+extern "C" fn tb_xdomain_disable_paths(_: Handle, out: i32, tx: i32, input: i32, rx: i32) -> i32 {
+    HW.with_borrow(|hw| assert!(hw.mappings.contains(&(out, tx, input, rx))));
+    record("disable", input);
     HW.with_borrow(|hw| if hw.fail == "timeout" { -110 } else { 0 })
 }
 
@@ -539,10 +540,11 @@ fn reverse_activation_preserves_ring_assignments() {
             assert!(hw.events.is_empty() && hw.rx.is_empty() && hw.tx.is_empty());
         });
 
-        b.connect(10, false).unwrap();
-        a.connect(9, false).unwrap();
+        // The remote endpoint reserved its transmit paths in the opposite order.
+        b.connect(9, false).unwrap();
+        a.connect(10, false).unwrap();
     }
-    HW.with_borrow(|hw| assert_eq!(hw.mappings, [(10, 3, 4), (9, 1, 2)]));
+    HW.with_borrow(|hw| assert_eq!(hw.mappings, [(10, 3, 9, 4), (9, 1, 10, 2)]));
 }
 
 /// Unconnected endpoints release only resources they actually acquired.

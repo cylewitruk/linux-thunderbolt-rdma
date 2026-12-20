@@ -26,14 +26,14 @@ impl Port {
         Ok(Self::Tcp(Stream::new(socket), sender))
     }
 
-    /// Claim one queue pair and return its inbound address.
+    /// Claim one queue pair and return its transmit address.
     #[cfg(target_os = "linux")]
     pub fn device(path: &str) -> io::Result<(Self, i32)> {
         let (device, qpn) = Device::open(path)?;
         Ok((Self::Device(device), qpn))
     }
 
-    /// Start the outbound path using the peer's advertised number.
+    /// Connect using the peer's advertised transmit path.
     pub fn connect(&mut self, qpn: i32) -> io::Result<()> {
         match self {
             #[cfg(target_os = "linux")]

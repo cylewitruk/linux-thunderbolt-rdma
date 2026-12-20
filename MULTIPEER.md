@@ -29,7 +29,7 @@ cleanup. No timing claims are made for these trials.
 1. **Path assignment.** The original two physical failures logged wire
    path 10 on local ring 2 and path 9 on ring 3. Shared opening order fixed
    the HopIDs, but the racing connection handshakes still chose the rings.
-   Reserve the idle pair with the inbound HopID. Allocate frame pools and
+   Reserve the idle pair with the locally advertised HopID. Allocate frame pools and
    enable tunnels only after validation. The final logs show 9 on 2 and
    10 on 3 even when 10 activated first. These numbers come from the test
    hardware. They are never used as a ring selection rule. No payload
